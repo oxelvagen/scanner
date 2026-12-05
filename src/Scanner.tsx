@@ -10,12 +10,13 @@ import {
   ScanIcon,
   CheckIcon,
 } from '@phosphor-icons/react'
-import { decodeFile, decodeImage } from './barcode'
+import { decodeFile } from './barcode'
+import { createCameraReader, withDeadline } from './camera-reader'
 import { errorText } from './model'
 import type { HistoryEntry } from './model'
 
 type Props = {
-  onCode: (code: string, source: HistoryEntry['source']) => void
+  onCode: (code: string, source: HistoryEntry['source']) => void | boolean | Promise<void | boolean>
   busy: boolean
   notify: (message: string) => void
 }
@@ -29,6 +30,8 @@ export default function Scanner({ onCode, busy, notify }: Props) {
   }, [onCode, busy])
   const [cameraState, setCameraState] = useState('start')
   const [cameraError, setCameraError] = useState('')
+  const [scanStatus, setScanStatus] = useState('Väntar på kameran…')
+  const [frames, setFrames] = useState(0)
   const [retry, setRetry] = useState(0)
   const [cameraId, setCameraId] = useState('')
   const [cameras, setCameras] = useState<MediaDeviceInfo[]>([])
@@ -44,8 +47,28 @@ export default function Scanner({ onCode, busy, notify }: Props) {
     let timer: ReturnType<typeof setTimeout>
     let delivered = false
     let generation = 0
+    let scanning = false
+    let lastFrameAt = Date.now()
+    const watchdog = setInterval(() => {
+      if (
+        active &&
+        scanning &&
+        !delivered &&
+        !document.hidden &&
+        Date.now() - lastFrameAt > 10000
+      ) {
+        setScanStatus(
+          'Ingen bildruta har kunnat läsas. Starta om skanningen eller välj en annan kamera.',
+        )
+      }
+    }, 2000)
     async function start() {
       const run = ++generation
+      scanning = false
+      const readFrame = createCameraReader()
+      lastFrameAt = Date.now()
+      setFrames(0)
+      setScanStatus('Startar automatisk kodläsning…')
       const isCurrent = () => active && run === generation
       stream?.getTracks().forEach((t) => t.stop())
       try {
@@ -72,16 +95,20 @@ export default function Scanner({ onCode, busy, notify }: Props) {
         const capabilities = track.current.getCapabilities?.() as
           (MediaTrackCapabilities & { focusMode?: string[] }) | undefined
         if (capabilities?.focusMode?.includes('continuous')) {
-          await track.current
+          void track.current
             .applyConstraints({
               advanced: [{ focusMode: 'continuous' } as MediaTrackConstraintSet],
             })
             .catch(() => undefined)
         }
         if (!isCurrent()) return
-        const devices = await navigator.mediaDevices.enumerateDevices().catch(() => [])
+        void navigator.mediaDevices
+          .enumerateDevices()
+          .then((devices) => {
+            if (isCurrent()) setCameras(devices.filter((device) => device.kind === 'videoinput'))
+          })
+          .catch(() => undefined)
         if (!isCurrent()) return
-        setCameras(devices.filter((device) => device.kind === 'videoinput'))
         setHasTorch(
           Boolean(
             (
@@ -93,30 +120,59 @@ export default function Scanner({ onCode, busy, notify }: Props) {
         )
         if (video.current) {
           video.current.srcObject = stream
-          await video.current.play()
+          await withDeadline(video.current.play(), 8000)
         }
         if (!isCurrent()) return
+        scanning = true
         setCameraState('ready')
+        setScanStatus('Söker automatiskt efter streckkod eller QR-kod…')
         setCameraError('')
         async function tick() {
           if (!isCurrent() || delivered) return
           const v = video.current
           if (!currentBusy.current && !document.hidden && v && v.readyState >= 2 && v.videoWidth) {
             try {
-              const result = await decodeImage(v, v.videoWidth, v.videoHeight)
+              lastFrameAt = Date.now()
+              const result = await readFrame(v)
+              if (isCurrent()) setFrames((count) => count + 1)
               if (!isCurrent() || document.hidden || delivered) return
               if (result) {
                 delivered = true
+                scanning = false
                 stream?.getTracks().forEach((t) => t.stop())
-                currentCallback.current(result, 'Kamera')
+                setScanStatus('Kod hittad – öppnar din information…')
+                try {
+                  const accepted = await currentCallback.current(result, 'Kamera')
+                  if (accepted === false && isCurrent()) {
+                    delivered = false
+                    setCameraState('error')
+                    scanning = false
+                    setScanStatus('Koden lästes, men informationen kunde inte öppnas.')
+                    setCameraError(
+                      'Försök igen. Ett meddelande med orsaken visas om datalagringen inte fungerar.',
+                    )
+                  }
+                } catch (error) {
+                  if (isCurrent()) {
+                    delivered = false
+                    setCameraState('error')
+                    scanning = false
+                    setScanStatus('Automatisk skanning är stoppad.')
+                    setCameraError(errorText(error))
+                  }
+                }
                 return
               }
-            } catch {
+            } catch (error) {
               if (!isCurrent() || document.hidden) return
               stream?.getTracks().forEach((t) => t.stop())
               setCameraState('error')
+              scanning = false
+              setScanStatus('Automatisk skanning är stoppad.')
               setCameraError(
-                'Kodläsaren kunde inte starta. Anslut till internet för att hämta appens uppdatering och försök igen. Du kan också ange koden manuellt.',
+                'Kodläsaren kunde inte starta. ' +
+                  errorText(error) +
+                  ' Starta om skanningen eller ange koden manuellt.',
               )
               return
             }
@@ -129,6 +185,8 @@ export default function Scanner({ onCode, busy, notify }: Props) {
         if (!isCurrent()) return
         stream?.getTracks().forEach((t) => t.stop())
         setCameraState('error')
+        scanning = false
+        setScanStatus('Automatisk skanning är stoppad.')
         setCameraError(
           e instanceof DOMException && e.name === 'NotAllowedError'
             ? 'Tillåt kamera i webbläsarens adressfält. Du kan också ange koden eller läsa en bild.'
@@ -142,6 +200,7 @@ export default function Scanner({ onCode, busy, notify }: Props) {
     const visibility = () => {
       clearTimeout(timer)
       if (document.hidden) {
+        scanning = false
         generation++
         stream?.getTracks().forEach((t) => t.stop())
       } else if (active && !delivered) {
@@ -153,6 +212,7 @@ export default function Scanner({ onCode, busy, notify }: Props) {
     return () => {
       active = false
       generation++
+      clearInterval(watchdog)
       clearTimeout(timer)
       stream?.getTracks().forEach((t) => t.stop())
       track.current = null
@@ -240,6 +300,24 @@ export default function Scanner({ onCode, busy, notify }: Props) {
                 ))}
               </select>
             </label>
+          )}
+          <div className="scan-status" role="status" aria-live="polite">
+            <span className={cameraState === 'ready' ? 'scan-live' : ''} aria-hidden="true" />
+            {scanStatus}
+          </div>
+          {cameraState === 'ready' && (
+            <div className="scan-health">
+              <span>{frames > 0 ? 'Kamerabilder läses' : 'Väntar på första kamerabilden'}</span>
+              <button
+                className="text-button"
+                onClick={() => {
+                  setCameraState('start')
+                  setRetry((value) => value + 1)
+                }}
+              >
+                Starta om skanning
+              </button>
+            </div>
           )}
           <p className="quiet camera-help">
             Håll stilla med hela koden synlig. Om bilden är oskarp, flytta mobilen lite längre bort

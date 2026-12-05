@@ -1464,3 +1464,34 @@ main {
   line-height: 1.6;
   margin: 12px 0;
 }
+.scan-status {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 16px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.6;
+}
+.scan-live {
+  width: 9px;
+  height: 9px;
+  flex-shrink: 0;
+  margin-top: 6px;
+  border-radius: 50%;
+  background: var(--primary);
+  box-shadow: 0 0 0 4px #00856a18;
+}
+.scan-health {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: center;
+  color: var(--muted);
+  font-size: 12px;
+}
+.scan-health button {
+  min-height: 44px;
+  font-size: 12px;
+  flex-shrink: 0;
+}

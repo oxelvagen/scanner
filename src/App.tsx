@@ -172,7 +172,7 @@ export default function App() {
     window.scrollTo(0, 0)
   }
   async function scan(code: string, source: HistoryEntry['source'], expected?: MemoryRecord) {
-    if (scanGate.current || busyRef.current) return
+    if (scanGate.current || busyRef.current) return false
     scanGate.current = true
     const generation = lockGeneration.current
     let opened = false
@@ -209,6 +209,7 @@ export default function App() {
       window.scrollTo(0, 0)
     })
     scanGate.current = opened
+    return opened
   }
   function open(record: MemoryRecord) {
     lock()
@@ -374,7 +375,7 @@ export default function App() {
             )}
           </>
         ) : tab === 0 ? (
-          <Scanner onCode={(code, source) => void scan(code, source)} busy={busy} notify={notify} />
+          <Scanner onCode={(code, source) => scan(code, source)} busy={busy} notify={notify} />
         ) : tab === 1 ? (
           <DatabaseView records={records} onOpen={open} onNew={() => navigate(0)} />
         ) : tab === 2 ? (

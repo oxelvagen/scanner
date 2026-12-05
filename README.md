@@ -111,3 +111,11 @@ Den tidigare avkodningen missade korta EAN-etiketter vid 30–45 graders lutning
 Kameran begär upp till 1920 × 1080 (enhetens kapacitet avgör), använder kontinuerligt fokus när det stöds och erbjuder kameraval. Avkodningsfel visas och kameran stoppas, i stället för att fel fångas tyst vid varje bildruta. Gamla kamerastarter och avkodningsresultat ignoreras efter appbyte, byte av kamera eller stängd skannervy.
 
 Verifiering: 31 tester, inklusive EAN vid 0–135 graders rotation och verklig avkodning genom kamerakomponenten med simulerad videoinmatning. I produktionsbygget har EAN-bild öppnat befintlig post och QR-bild avkodats efter omladdning med testservern avstängd. Fysisk avläsning på användarens mobil återstår att bekräfta; testdatorn saknar kamera.
+
+### Kameraflöde 1.0.2
+
+Automatisk detektering använder även webbläsarens inbyggda BarcodeDetector där den finns. Formatstödet kontrolleras först. Den medföljande offline-läsaren används när den inbyggda saknas, missar koden eller ger fel. En fungerande inbyggd läsare fortsätter om reservläsaren inte kan starta. Tidsgränser för avkodning och videostart förhindrar att väntande anrop stannar utan förklaring. Valfria fokusinställningar och kamerainventering blockerar inte videostarten.
+
+Skanningssidan visar om den söker, får läsbara bildrutor eller har hittat en kod och öppnar informationen. En avläst kod går automatiskt till känd post eller vyn för en ny post; resultatövergångarna testas genom App, kamerakomponenten och IndexedDB. Om öppnandet misslyckas visas ett fel och återförsök är möjligt. Inga kamerabilder, koder eller diagnostik skickas till någon server.
+
+40 automatiska tester täcker det utökade flödet. Den här uppdateringen innebär ingen bekräftelse på att felet på användarens fysiska enhet är återskapat eller löst; mobilmodell och webbläsare är fortfarande okända.
