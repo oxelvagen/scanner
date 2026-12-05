@@ -1495,3 +1495,27 @@ main {
   font-size: 12px;
   flex-shrink: 0;
 }
+.camera-diagnostics {
+  margin: 16px 0;
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+  font-size: 13px;
+}
+.camera-diagnostics summary {
+  cursor: pointer;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  font-weight: 500;
+}
+.camera-diagnostics p {
+  color: var(--muted);
+  line-height: 1.6;
+  margin-bottom: 12px;
+}
+.camera-diagnostics textarea {
+  width: 100%;
+  margin-top: 12px;
+  font-size: 12px;
+  font-family: monospace;
+}

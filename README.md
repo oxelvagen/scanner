@@ -129,3 +129,11 @@ En träff öppnar automatiskt känd post eller vyn för ny post. Skannern monter
 Verifiering: 32 automatiska tester. Kameratesterna använder den riktiga skannerkomponenten och dess riktiga avkodare med simulerad kamerahårdvara. I webbläsaren har en levande `canvas.captureStream()` med kod som visas efter kamerastart gått igenom EAN → ny post → spara → skanna igen → befintlig post, samt QR efter återstart. Fysisk avläsning på användarens mobil återstår att bekräfta.
 
 Utvecklingstest: kör `npm run dev -- --port 4181` och öppna `http://127.0.0.1:4181/dev/camera-harness.html`. Testkameran ersätter enbart kamerakällan och kör samma App, skanner, avkodare och IndexedDB som appen. Porten separerar testdata från produktionsdata. `dev/` är ingen produktionsingång och ingår inte i Vites vanliga produktionsbygge.
+
+### Kamerastopp och lokal felsökning 1.1.1
+
+Ett reproducerbart fel i `@yudiel/react-qr-scanner` 2.6.0 avslutade skanningsloopen om `video.readyState` var 0 eller 1 under en enda bildruta. Följande läsbara bildrutor analyserades då aldrig. Regressionstestet gav noll anrop till resultatfunktionen före rättningen och en korrekt EAN-träff efter rättningen. Det återskapar ett faktiskt stopp i komponenten; det bevisar inte ensamt att detta var orsaken på användarens mobil eller i äldre CodeMemory-versioner.
+
+En liten versionsbunden patch i `patches/` schemalägger nästa bildruta vid ett tillfälligt videotapp. Ett saknat videoelement eller en borttagen läsare avslutar fortfarande loopen. `patch-package` körs automatiskt av `postinstall`, även vid `npm ci` i GitHub Actions. Uppströmsversionen är låst till 2.6.0; uppdatering kräver att patchen granskas och återhämtningstestet körs.
+
+Under **Felsök skanning → Visa kamerarapport** finns en rapport om appversion, webbläsare, laddad läsare, videostatus, storlek, videotid, bildräknare och kameraspårets status. Rapporten är lokal och kopieras endast på användarens initiativ. Den innehåller inga streckkodsvärden, bilder, kameraidentifierare eller lagrade poster. 35 automatiska tester omfattar återhämtning från båda tillfälliga videostatusarna och rapportens begränsning av data.

@@ -14,6 +14,7 @@ import {
 } from '@phosphor-icons/react'
 import { decodeFile } from './barcode'
 import { prepareCameraEngine } from './scanner-engine'
+import { cameraReport } from './camera-report'
 import { errorText } from './model'
 import type { HistoryEntry } from './model'
 
@@ -47,6 +48,7 @@ export default function Scanner({ onCode, busy, notify }: Props) {
   const currentCallback = useRef(onCode)
   const currentBusy = useRef(busy)
   const deliveryGate = useRef(false)
+  const matches = useRef(0)
   const mounted = useRef(false)
   const sessionGeneration = useRef(0)
   const session = sessionGeneration.current
@@ -62,6 +64,8 @@ export default function Scanner({ onCode, busy, notify }: Props) {
   }, [])
   const [cameraState, setCameraState] = useState('start')
   const [cameraError, setCameraError] = useState('')
+  const [errorKind, setErrorKind] = useState('')
+  const [report, setReport] = useState('')
   const cameraFailed = cameraState === 'error'
   const [scanStatus, setScanStatus] = useState('Laddar kodläsaren…')
   const [engineReady, setEngineReady] = useState(false)
@@ -80,6 +84,7 @@ export default function Scanner({ onCode, busy, notify }: Props) {
     (error: IScannerError) => {
       if (!mounted.current || document.hidden || session !== sessionGeneration.current) return
       setCameraState('error')
+      setErrorKind(error.kind)
       setScanStatus('Automatisk skanning är stoppad.')
       setCameraError(
         error.kind === 'permission-denied'
@@ -94,6 +99,9 @@ export default function Scanner({ onCode, busy, notify }: Props) {
   function restart() {
     sessionGeneration.current++
     deliveryGate.current = false
+    matches.current = 0
+    setErrorKind('')
+    setReport('')
     setDelivered(false)
     setEngineReady(false)
     setCameraState('start')
@@ -113,6 +121,7 @@ export default function Scanner({ onCode, busy, notify }: Props) {
       .catch((error) => {
         if (active) {
           setCameraState('error')
+          setErrorKind('reader-start')
           setCameraError(errorText(error))
           setScanStatus('Kodläsaren kunde inte laddas.')
         }
@@ -168,6 +177,7 @@ export default function Scanner({ onCode, busy, notify }: Props) {
   }, [engineReady, pageVisible, delivered, retry, cameraId, cameraFailed])
   const handleScan = useCallback(
     (results: IDetectedBarcode[]) => {
+      if (session === sessionGeneration.current) matches.current += results.length
       const result = results.find((item) => item.rawValue.length > 0)
       if (
         !result ||
@@ -324,6 +334,50 @@ export default function Scanner({ onCode, busy, notify }: Props) {
             Håll stilla med hela koden synlig. Om bilden är oskarp, flytta mobilen lite längre bort
             eller välj en annan kamera.
           </p>
+          <details className="camera-diagnostics">
+            <summary>Felsök skanning</summary>
+            <p>
+              Rapporten visar version och kamerastatus. Inga bilder eller koder ingår och inget
+              skickas automatiskt.
+            </p>
+            <button
+              type="button"
+              className="secondary"
+              onClick={() =>
+                setReport(
+                  cameraReport({
+                    cameraState,
+                    engineReady,
+                    errorKind,
+                    matches: matches.current,
+                    video: scanner.current?.getVideoElement() ?? null,
+                    track: scanner.current?.getStream()?.getVideoTracks()[0] ?? null,
+                  }),
+                )
+              }
+            >
+              Visa kamerarapport
+            </button>
+            {report && (
+              <>
+                <textarea aria-label="Kamerarapport" readOnly value={report} rows={12} />
+                <button
+                  type="button"
+                  className="text-button"
+                  onClick={() => {
+                    void (
+                      navigator.clipboard?.writeText(report) ??
+                      Promise.reject(new Error('Clipboard unavailable'))
+                    )
+                      .then(() => notify('Kamerarapporten är kopierad.'))
+                      .catch(() => notify('Markera och kopiera rapporten i textrutan.'))
+                  }}
+                >
+                  Kopiera kamerarapport
+                </button>
+              </>
+            )}
+          </details>
           <form
             className="manual"
             onSubmit={(e) => {

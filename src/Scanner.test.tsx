@@ -185,3 +185,22 @@ it('frigör en sent beviljad kamera när vyn redan stängts', async () => {
   await eventually(() => expect(stop).toHaveBeenCalled())
   expect(onCode).not.toHaveBeenCalled()
 })
+it.each([0, 1])('återupptar skanningen efter videostatus %i', async (unavailableState) => {
+  const { stream } = streamFixture()
+  const { onCode } = await mount(async () => stream, await frame('ean13'))
+  let ready = 2
+  vi.spyOn(HTMLMediaElement.prototype, 'readyState', 'get').mockImplementation(() => ready)
+  const raf = window.requestAnimationFrame.bind(window)
+  let drop = true
+  vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) =>
+    raf((time) => {
+      if (drop) {
+        drop = false
+        ready = unavailableState
+        callback(time)
+        ready = 2
+      } else callback(time)
+    }),
+  )
+  await eventually(() => expect(onCode).toHaveBeenCalledWith(barcodeValue, 'Kamera'))
+})

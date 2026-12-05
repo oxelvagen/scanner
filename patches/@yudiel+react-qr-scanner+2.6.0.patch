@@ -1,0 +1,40 @@
+diff --git a/node_modules/@yudiel/react-qr-scanner/dist/index.cjs.js b/node_modules/@yudiel/react-qr-scanner/dist/index.cjs.js
+index fdc5d4b..62e5e4d 100644
+--- a/node_modules/@yudiel/react-qr-scanner/dist/index.cjs.js
++++ b/node_modules/@yudiel/react-qr-scanner/dist/index.cjs.js
+@@ -252,9 +252,12 @@ function useScanner(props) {
+     // biome-ignore lint/correctness/useExhaustiveDependencies: videoElementRef is a stable ref object; we intentionally read .current at execution time
+     const processFrame = react.useCallback((state) => async (timeNow) => {
+         const detector = barcodeDetectorRef.current;
+-        if (videoElementRef.current === null ||
+-            videoElementRef.current.readyState <= 1 ||
+-            detector === null) {
++        if (videoElementRef.current === null || detector === null) {
++            return;
++        }
++        // A temporary video stall must not permanently end the scan loop.
++        if (videoElementRef.current.readyState <= 1) {
++            animationFrameIdRef.current = window.requestAnimationFrame(processFrame(state));
+             return;
+         }
+         const { lastScan, contentBefore, lastScanHadContent } = state;
+diff --git a/node_modules/@yudiel/react-qr-scanner/dist/index.esm.mjs b/node_modules/@yudiel/react-qr-scanner/dist/index.esm.mjs
+index 5b061ac..ce33f03 100644
+--- a/node_modules/@yudiel/react-qr-scanner/dist/index.esm.mjs
++++ b/node_modules/@yudiel/react-qr-scanner/dist/index.esm.mjs
+@@ -251,9 +251,12 @@ function useScanner(props) {
+     // biome-ignore lint/correctness/useExhaustiveDependencies: videoElementRef is a stable ref object; we intentionally read .current at execution time
+     const processFrame = useCallback((state) => async (timeNow) => {
+         const detector = barcodeDetectorRef.current;
+-        if (videoElementRef.current === null ||
+-            videoElementRef.current.readyState <= 1 ||
+-            detector === null) {
++        if (videoElementRef.current === null || detector === null) {
++            return;
++        }
++        // A temporary video stall must not permanently end the scan loop.
++        if (videoElementRef.current.readyState <= 1) {
++            animationFrameIdRef.current = window.requestAnimationFrame(processFrame(state));
+             return;
+         }
+         const { lastScan, contentBefore, lastScanHadContent } = state;
