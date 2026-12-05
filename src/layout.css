@@ -1519,3 +1519,25 @@ main {
   font-size: 12px;
   font-family: monospace;
 }
+.camera-zoom {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 12px 0;
+  font-size: 13px;
+}
+.camera-zoom label {
+  white-space: nowrap;
+}
+.camera-zoom input {
+  flex: 1;
+  min-width: 60px;
+  padding: 0;
+  min-height: 44px;
+  accent-color: var(--primary);
+}
+.camera-zoom button {
+  min-width: 48px;
+  min-height: 44px;
+  padding: 8px;
+}

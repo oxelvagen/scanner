@@ -137,3 +137,13 @@ Ett reproducerbart fel i `@yudiel/react-qr-scanner` 2.6.0 avslutade skanningsloo
 En liten versionsbunden patch i `patches/` schemalägger nästa bildruta vid ett tillfälligt videotapp. Ett saknat videoelement eller en borttagen läsare avslutar fortfarande loopen. `patch-package` körs automatiskt av `postinstall`, även vid `npm ci` i GitHub Actions. Uppströmsversionen är låst till 2.6.0; uppdatering kräver att patchen granskas och återhämtningstestet körs.
 
 Under **Felsök skanning → Visa kamerarapport** finns en rapport om appversion, webbläsare, laddad läsare, videostatus, storlek, videotid, bildräknare och kameraspårets status. Rapporten är lokal och kopieras endast på användarens initiativ. Den innehåller inga streckkodsvärden, bilder, kameraidentifierare eller lagrade poster. 35 automatiska tester omfattar återhämtning från båda tillfälliga videostatusarna och rapportens begränsning av data.
+
+### Native avkodning, synligt bildområde och zoom 1.2.0
+
+Mobilrapporten från 1.1.1 visade en aktiv 1080 × 1920-kamera med kontinuerligt fokus, men nästan inga träffar. Det bekräftade kamerainmatningen; videons bildräknare bevisade inte att avkodningsförsök slutfördes. Vid granskning visade sig den färdiga komponenten alltid importera WASM-ponyfillen, även i Chrome med inbyggd BarcodeDetector.
+
+En avgränsad Vite-alias leder nu enbart komponentens `barcode-detector/ponyfill`-import till `src/browser-detector.ts`. Adaptern importerar originalets `/pure`-ingång för att undvika rekursion. Den kontrollerar stödda format och prioriterar webbläsarens inbyggda läsare när den finns. Den medföljande WASM-läsaren används direkt om native saknas/ger fel, och periodiskt om native inte hittar koden. Initiering och native-anrop har tidsgränser. Regressionstestet verifierar att en native-träff som WASM missar faktiskt går hela vägen till resultatfunktionen; samma test gav noll träffar före ändringen.
+
+Båda läsarna får nu samma beskurna bild som användaren ser genom `object-fit: cover`, med bibehållna sensorpixlar. En stående 1080 × 1920-bild i en 342 × 310-förhandsvisning beskärs till 1080 × 979. Ingen kod behöver rymmas i en liten, osynlig beskärning kring skanningsramen; hela den synliga förhandsvisningen analyseras.
+
+Kameror som rapporterar zoomstöd får ett reglage och en 1×/2×-knapp. Rapporten kompletteras med antal avkodningsförsök, slutförda försök, val av native/WASM, felräknare, analyserad bildstorlek och senaste avkodningstid. Dessa räknare innehåller inga kodvärden eller bilder. Förändringen bekräftar inte bildskärpa eller faktisk avläsningskvalitet på användarens fysiska kamera; detta verifieras genom användarens nästa försök och rapport.

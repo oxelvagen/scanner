@@ -1,3 +1,4 @@
+import { detectorDiagnostics } from './browser-detector'
 import { version } from '../package.json'
 
 type ReportInput = {
@@ -11,6 +12,7 @@ type ReportInput = {
 // Deliberate allowlist: never serialize MediaStream, device IDs, codes or images.
 export function cameraReport(input: ReportInput): string {
   const { video, track } = input
+  const diagnostics = detectorDiagnostics()
   const settings = track?.getSettings() as
     (MediaTrackSettings & { focusMode?: string; zoom?: number }) | undefined
   return [
@@ -32,5 +34,14 @@ export function cameraReport(input: ReportInput): string {
     `Bildfrekvens: ${settings?.frameRate ?? 'okänd'}`,
     `Fokusläge: ${settings?.focusMode ?? 'okänt'}`,
     `Zoom: ${settings?.zoom ?? 'okänd'}`,
+    `Avkodningsförsök: ${diagnostics.attempts}`,
+    `Slutförda avkodningar: ${diagnostics.completed}`,
+    `Inbyggd läsare tillgänglig: ${diagnostics.nativeAvailable}`,
+    `Försök med inbyggd läsare: ${diagnostics.nativeAttempts}`,
+    `Försök med WASM: ${diagnostics.wasmAttempts}`,
+    `Fel i inbyggd läsare: ${diagnostics.nativeErrors}`,
+    `Fel i WASM: ${diagnostics.wasmErrors}`,
+    `Analyserat bildområde: ${diagnostics.captureWidth} × ${diagnostics.captureHeight}`,
+    `Senaste avkodning, ms: ${diagnostics.lastDurationMs}`,
   ].join('\n')
 }

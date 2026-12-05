@@ -204,3 +204,59 @@ it.each([0, 1])('återupptar skanningen efter videostatus %i', async (unavailabl
   )
   await eventually(() => expect(onCode).toHaveBeenCalledWith(barcodeValue, 'Kamera'))
 })
+it('använder Chromes inbyggda läsare när den hittar en kod som WASM missar', async () => {
+  const detect = vi.fn().mockResolvedValue([{ rawValue: 'chrome-qr', format: 'qr_code' }])
+  vi.stubGlobal(
+    'BarcodeDetector',
+    class {
+      static getSupportedFormats = async () => ['qr_code', 'ean_13']
+      detect = detect
+    },
+  )
+  const { stream } = streamFixture()
+  const { onCode } = await mount(
+    async () => stream,
+    new Uint8ClampedArray(1280 * 720 * 4).fill(255),
+  )
+  await eventually(() => expect(onCode).toHaveBeenCalledWith('chrome-qr', 'Kamera'))
+  expect(detect).toHaveBeenCalled()
+})
+it('använder WASM-reserven om Chromes inbyggda läsare ger fel', async () => {
+  const detect = vi
+    .fn()
+    .mockRejectedValue(new DOMException('Service unavailable', 'NotSupportedError'))
+  vi.stubGlobal(
+    'BarcodeDetector',
+    class {
+      static getSupportedFormats = async () => ['ean_13']
+      detect = detect
+    },
+  )
+  const { stream } = streamFixture()
+  const { onCode } = await mount(async () => stream, await frame('ean13'))
+  await eventually(() => expect(onCode).toHaveBeenCalledWith(barcodeValue, 'Kamera'))
+  expect(detect).toHaveBeenCalled()
+})
+it('erbjuder 2× zoom när kameran stöder det', async () => {
+  const { stream } = streamFixture()
+  const track = stream.getVideoTracks()[0]
+  let zoom = 1
+  vi.spyOn(track, 'getCapabilities').mockReturnValue({
+    zoom: { min: 1, max: 4, step: 0.1 },
+  } as MediaTrackCapabilities)
+  vi.spyOn(track, 'getSettings').mockImplementation(() => ({ zoom }) as MediaTrackSettings)
+  vi.spyOn(track, 'applyConstraints').mockImplementation(async (constraints) => {
+    zoom = (constraints?.advanced?.[0] as MediaTrackConstraintSet & { zoom?: number })?.zoom ?? zoom
+  })
+  const { container } = await mount(
+    async () => stream,
+    new Uint8ClampedArray(1280 * 720 * 4).fill(255),
+  )
+  await eventually(() => expect(container.querySelector('#camera-zoom')).not.toBeNull())
+  const button = [...container.querySelectorAll('button')].find(
+    (button) => button.textContent === '2×',
+  )
+  await act(async () => button?.click())
+  await eventually(() => expect(zoom).toBe(2))
+  expect(container.textContent).toContain('Zoom 2×')
+})

@@ -5,16 +5,20 @@ import { useState } from 'react'
 import App from '../src/App'
 import '../src/theme.css'
 const canvas = document.createElement('canvas')
-canvas.width = 1280
-canvas.height = 720
+canvas.width = 1080
+canvas.height = 1920
 const ctx = canvas.getContext('2d')!
 let current: HTMLImageElement | null = null
 let tick = 0
 const draw = () => {
   ctx.fillStyle = '#eee9df'
-  ctx.fillRect(0, 0, 1280, 720)
+  ctx.fillRect(0, 0, canvas.width, canvas.height)
   if (current)
-    ctx.drawImage(current, (1280 - current.width) / 2, (720 - current.height) / 2 + (tick % 2))
+    ctx.drawImage(
+      current,
+      (canvas.width - current.width) / 2,
+      (canvas.height - current.height) / 2 + (tick % 2),
+    )
   tick++
 }
 export function Harness() {
@@ -53,6 +57,8 @@ export function Harness() {
           padding: 12,
           border: '2px solid teal',
           display: 'flex',
+          flexWrap: 'wrap',
+          maxWidth: '100vw',
           gap: 12,
         }}
       >

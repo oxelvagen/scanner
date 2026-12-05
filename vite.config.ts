@@ -1,10 +1,20 @@
+import { fileURLToPath } from 'node:url'
 import react from '@vitejs/plugin-react'
-import { defineConfig } from 'vite'
+import { defineConfig } from 'vitest/config'
 import { VitePWA } from 'vite-plugin-pwa'
 
 // https://vite.dev/config/
 export default defineConfig({
   base: '/',
+  optimizeDeps: { exclude: ['@yudiel/react-qr-scanner'], include: ['webrtc-adapter', 'sdp'] },
+  test: { server: { deps: { inline: ['@yudiel/react-qr-scanner'] } } },
+  resolve: {
+    alias: {
+      'barcode-detector/ponyfill': fileURLToPath(
+        new URL('./src/browser-detector.ts', import.meta.url),
+      ),
+    },
+  },
   server: { host: '127.0.0.1', port: 4173, strictPort: true },
   plugins: [
     react(),

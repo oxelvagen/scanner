@@ -1,7 +1,7 @@
 {
   "name": "codememory-web",
   "private": true,
-  "version": "1.1.1",
+  "version": "1.2.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -21,6 +21,7 @@
     "@fontsource/inter": "^5.3.0",
     "@phosphor-icons/react": "^2.1.10",
     "@yudiel/react-qr-scanner": "2.6.0",
+    "barcode-detector": "3.2.5",
     "fflate": "^0.8.3",
     "idb": "^8.0.4",
     "react": "^19.3.1",

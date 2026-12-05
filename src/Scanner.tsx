@@ -15,6 +15,7 @@ import {
 import { decodeFile } from './barcode'
 import { prepareCameraEngine } from './scanner-engine'
 import { cameraReport } from './camera-report'
+import { resetDetectorDiagnostics } from './browser-detector'
 import { errorText } from './model'
 import type { HistoryEntry } from './model'
 
@@ -76,6 +77,10 @@ export default function Scanner({ onCode, busy, notify }: Props) {
   const [cameras, setCameras] = useState<MediaDeviceInfo[]>([])
   const [torch, setTorch] = useState(false)
   const [hasTorch, setHasTorch] = useState(false)
+  const [zoom, setZoom] = useState(1)
+  const [zoomRange, setZoomRange] = useState<{ min: number; max: number; step: number } | null>(
+    null,
+  )
   const [code, setCode] = useState('')
   const [reading, setReading] = useState(false)
   const track = useRef<MediaStreamTrack | null>(null)
@@ -100,6 +105,7 @@ export default function Scanner({ onCode, busy, notify }: Props) {
     sessionGeneration.current++
     deliveryGate.current = false
     matches.current = 0
+    resetDetectorDiagnostics()
     setErrorKind('')
     setReport('')
     setDelivered(false)
@@ -154,8 +160,19 @@ export default function Scanner({ onCode, busy, notify }: Props) {
       track.current = cameraTrack
       setTorch(false)
       const capabilities = cameraTrack.getCapabilities?.() as
-        (MediaTrackCapabilities & { torch?: boolean; focusMode?: string[] }) | undefined
+        | (MediaTrackCapabilities & {
+            torch?: boolean
+            focusMode?: string[]
+            zoom?: { min: number; max: number; step: number }
+          })
+        | undefined
       setHasTorch(Boolean(capabilities?.torch))
+      setZoomRange(
+        capabilities?.zoom && capabilities.zoom.max > capabilities.zoom.min
+          ? capabilities.zoom
+          : null,
+      )
+      setZoom((cameraTrack.getSettings() as MediaTrackSettings & { zoom?: number }).zoom ?? 1)
       if (capabilities?.focusMode?.includes('continuous'))
         void cameraTrack
           .applyConstraints({ advanced: [{ focusMode: 'continuous' } as MediaTrackConstraintSet] })
@@ -215,6 +232,22 @@ export default function Scanner({ onCode, busy, notify }: Props) {
     },
     [session],
   )
+  async function changeZoom(value: number) {
+    const cameraTrack = track.current
+    if (!cameraTrack) return
+    try {
+      if (torch) {
+        await cameraTrack.applyConstraints({
+          advanced: [{ torch: false } as MediaTrackConstraintSet],
+        })
+        setTorch(false)
+      }
+      await cameraTrack.applyConstraints({ advanced: [{ zoom: value } as MediaTrackConstraintSet] })
+      setZoom((cameraTrack.getSettings() as MediaTrackSettings & { zoom?: number }).zoom ?? value)
+    } catch {
+      notify('Zoom kunde inte ändras på den här kameran.')
+    }
+  }
   async function toggleTorch() {
     try {
       await track.current?.applyConstraints({
@@ -330,9 +363,36 @@ export default function Scanner({ onCode, busy, notify }: Props) {
               </button>
             </div>
           )}
+          {cameraState === 'ready' && zoomRange && (
+            <div className="camera-zoom">
+              <label htmlFor="camera-zoom">
+                Zoom {zoom.toLocaleString('sv', { maximumFractionDigits: 1 })}×
+              </label>
+              <input
+                id="camera-zoom"
+                type="range"
+                min={zoomRange.min}
+                max={Math.min(zoomRange.max, 4)}
+                step={zoomRange.step || 0.1}
+                value={zoom}
+                onChange={(event) => void changeZoom(Number(event.target.value))}
+              />
+              <button
+                type="button"
+                className="secondary"
+                onClick={() =>
+                  void changeZoom(
+                    Math.min(zoomRange.max, Math.max(zoomRange.min, zoom < 1.8 ? 2 : 1)),
+                  )
+                }
+              >
+                {zoom < 1.8 ? '2×' : '1×'}
+              </button>
+            </div>
+          )}
           <p className="quiet camera-help">
-            Håll stilla med hela koden synlig. Om bilden är oskarp, flytta mobilen lite längre bort
-            eller välj en annan kamera.
+            Håll hela koden synlig och låt kameran bli skarp. För små koder: håll mobilen lite
+            längre bort och prova 2× zoom eller välj en annan kamera.
           </p>
           <details className="camera-diagnostics">
             <summary>Felsök skanning</summary>
