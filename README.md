@@ -100,6 +100,14 @@ Skriptet verifierar rätt CNAME och rätt repository innan det försöker aktive
 
 ## Verifiering
 
-Automatiska tester i `src/core.test.ts` använder verkliga QR-/streckkodsbilder, Web Crypto och IndexedDB med fake-indexeddb. De täcker avkodning, nollprefix, rotation, bildkryptering, fel kod, manipulerad bilddata, postbindning, unika koder, redigering, historik, databasbevarande, ZIP-rundresa, felaktig import, transaktionsrollback, egna fält och CSV-formelinjektion.
+Automatiska tester i `src/core.test.ts`, `src/scanner-regression.test.ts` och `src/Scanner.test.tsx` använder verkliga QR-/streckkodsbilder, Web Crypto och IndexedDB med fake-indexeddb. De täcker avkodning, nollprefix, rotation, bildkryptering, fel kod, manipulerad bilddata, postbindning, unika koder, redigering, historik, databasbevarande, ZIP-rundresa, felaktig import, transaktionsrollback, egna fält och CSV-formelinjektion.
 
 Webbläsarverifiering: 1440×1024 och 390×844, skapa post med bild och eget fält, lås/lås upp, fel kod, QR/EAN-bildavläsning, sökning, kategorier, sortering, historik, teman och ZIP-export/import. En PWA-uppdatering installerades med bevarad post och bild. Appen laddades därefter om och bilden öppnades med previewservern avstängd. Se `design-qa.md` och `docs/` för visuella bevis och testgränser.
+
+### Rättning 1.0.1 – kameraskanning
+
+Den tidigare avkodningen missade korta EAN-etiketter vid 30–45 graders lutning även i skarpa bilder. Läsaren använder nu lokalt inkluderad ZXing-C++ WebAssembly och provar mellanliggande vinklar utöver vinkelräta rotationer. WASM-filen ingår i PWA-cachen; CSP tillåter enbart WebAssembly-kompilering via `wasm-unsafe-eval`, utan generell JavaScript-eval.
+
+Kameran begär upp till 1920 × 1080 (enhetens kapacitet avgör), använder kontinuerligt fokus när det stöds och erbjuder kameraval. Avkodningsfel visas och kameran stoppas, i stället för att fel fångas tyst vid varje bildruta. Gamla kamerastarter och avkodningsresultat ignoreras efter appbyte, byte av kamera eller stängd skannervy.
+
+Verifiering: 31 tester, inklusive EAN vid 0–135 graders rotation och verklig avkodning genom kamerakomponenten med simulerad videoinmatning. I produktionsbygget har EAN-bild öppnat befintlig post och QR-bild avkodats efter omladdning med testservern avstängd. Fysisk avläsning på användarens mobil återstår att bekräfta; testdatorn saknar kamera.

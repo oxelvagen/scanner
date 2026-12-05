@@ -30,6 +30,8 @@ export default function Scanner({ onCode, busy, notify }: Props) {
   const [cameraState, setCameraState] = useState('start')
   const [cameraError, setCameraError] = useState('')
   const [retry, setRetry] = useState(0)
+  const [cameraId, setCameraId] = useState('')
+  const [cameras, setCameras] = useState<MediaDeviceInfo[]>([])
   const [torch, setTorch] = useState(false)
   const [hasTorch, setHasTorch] = useState(false)
   const [code, setCode] = useState('')
@@ -41,23 +43,45 @@ export default function Scanner({ onCode, busy, notify }: Props) {
     let stream: MediaStream | undefined
     let timer: ReturnType<typeof setTimeout>
     let delivered = false
+    let generation = 0
     async function start() {
+      const run = ++generation
+      const isCurrent = () => active && run === generation
+      stream?.getTracks().forEach((t) => t.stop())
       try {
         if (!navigator.mediaDevices?.getUserMedia)
           throw new Error('Kameran kräver HTTPS och en webbläsare med kamerastöd.')
-        stream = await navigator.mediaDevices.getUserMedia({
+        const acquired = await navigator.mediaDevices.getUserMedia({
           audio: false,
           video: {
-            facingMode: { ideal: 'environment' },
-            width: { ideal: 1280 },
-            height: { ideal: 720 },
+            ...(cameraId
+              ? { deviceId: { exact: cameraId } }
+              : { facingMode: { ideal: 'environment' } }),
+            width: { ideal: 1920 },
+            height: { ideal: 1080 },
           },
         })
-        if (!active) {
-          stream.getTracks().forEach((t) => t.stop())
+        if (!isCurrent()) {
+          acquired.getTracks().forEach((t) => t.stop())
           return
         }
-        track.current = stream.getVideoTracks()[0]
+        stream = acquired
+        track.current = acquired.getVideoTracks()[0]
+        setTorch(false)
+        // Autofocus is optional; unsupported focus constraints must not stop scanning.
+        const capabilities = track.current.getCapabilities?.() as
+          (MediaTrackCapabilities & { focusMode?: string[] }) | undefined
+        if (capabilities?.focusMode?.includes('continuous')) {
+          await track.current
+            .applyConstraints({
+              advanced: [{ focusMode: 'continuous' } as MediaTrackConstraintSet],
+            })
+            .catch(() => undefined)
+        }
+        if (!isCurrent()) return
+        const devices = await navigator.mediaDevices.enumerateDevices().catch(() => [])
+        if (!isCurrent()) return
+        setCameras(devices.filter((device) => device.kind === 'videoinput'))
         setHasTorch(
           Boolean(
             (
@@ -71,15 +95,16 @@ export default function Scanner({ onCode, busy, notify }: Props) {
           video.current.srcObject = stream
           await video.current.play()
         }
-        if (!active) return
+        if (!isCurrent()) return
         setCameraState('ready')
         setCameraError('')
-        function tick() {
-          if (!active || delivered) return
+        async function tick() {
+          if (!isCurrent() || delivered) return
           const v = video.current
           if (!currentBusy.current && !document.hidden && v && v.readyState >= 2 && v.videoWidth) {
             try {
-              const result = decodeImage(v, v.videoWidth, v.videoHeight)
+              const result = await decodeImage(v, v.videoWidth, v.videoHeight)
+              if (!isCurrent() || document.hidden || delivered) return
               if (result) {
                 delivered = true
                 stream?.getTracks().forEach((t) => t.stop())
@@ -87,15 +112,22 @@ export default function Scanner({ onCode, busy, notify }: Props) {
                 return
               }
             } catch {
-              /* An incomplete frame is retried. */
+              if (!isCurrent() || document.hidden) return
+              stream?.getTracks().forEach((t) => t.stop())
+              setCameraState('error')
+              setCameraError(
+                'Kodläsaren kunde inte starta. Anslut till internet för att hämta appens uppdatering och försök igen. Du kan också ange koden manuellt.',
+              )
+              return
             }
           }
-          timer = setTimeout(tick, 350)
+          if (isCurrent() && !delivered && !document.hidden)
+            timer = setTimeout(() => void tick(), 200)
         }
-        tick()
+        void tick()
       } catch (e) {
+        if (!isCurrent()) return
         stream?.getTracks().forEach((t) => t.stop())
-        if (!active) return
         setCameraState('error')
         setCameraError(
           e instanceof DOMException && e.name === 'NotAllowedError'
@@ -109,8 +141,10 @@ export default function Scanner({ onCode, busy, notify }: Props) {
     void start()
     const visibility = () => {
       clearTimeout(timer)
-      if (document.hidden) stream?.getTracks().forEach((t) => t.stop())
-      else if (active && !delivered) {
+      if (document.hidden) {
+        generation++
+        stream?.getTracks().forEach((t) => t.stop())
+      } else if (active && !delivered) {
         setCameraState('start')
         void start()
       }
@@ -118,12 +152,13 @@ export default function Scanner({ onCode, busy, notify }: Props) {
     document.addEventListener('visibilitychange', visibility)
     return () => {
       active = false
+      generation++
       clearTimeout(timer)
       stream?.getTracks().forEach((t) => t.stop())
       track.current = null
       document.removeEventListener('visibilitychange', visibility)
     }
-  }, [retry])
+  }, [retry, cameraId])
   async function toggleTorch() {
     try {
       await track.current?.applyConstraints({
@@ -147,7 +182,7 @@ export default function Scanner({ onCode, busy, notify }: Props) {
             {cameraState === 'ready' ? (
               <div className="camera-caption">
                 <ScanIcon size={18} />
-                Placera koden i ramen
+                Håll hela koden i ramen och vänta på skärpa
               </div>
             ) : (
               <div className="camera-empty">
@@ -186,6 +221,30 @@ export default function Scanner({ onCode, busy, notify }: Props) {
               <QrCodeIcon size={16} /> QR & streckkod
             </span>
           </div>
+          {cameras.length > 1 && (
+            <label className="camera-choice">
+              <CameraIcon size={20} /> Kamera
+              <select
+                aria-label="Välj kamera"
+                value={cameraId}
+                onChange={(e) => {
+                  setCameraState('start')
+                  setCameraId(e.target.value)
+                }}
+              >
+                <option value="">Bakre kamera (automatiskt)</option>
+                {cameras.map((camera, i) => (
+                  <option key={camera.deviceId} value={camera.deviceId}>
+                    {camera.label || `Kamera ${i + 1}`}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <p className="quiet camera-help">
+            Håll stilla med hela koden synlig. Om bilden är oskarp, flytta mobilen lite längre bort
+            eller välj en annan kamera.
+          </p>
           <form
             className="manual"
             onSubmit={(e) => {

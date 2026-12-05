@@ -1447,3 +1447,20 @@ main {
     font-size: 15px;
   }
 }
+
+.camera-choice {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  margin-top: 16px;
+}
+.camera-choice select {
+  flex: 1;
+  min-width: 0;
+  min-height: 48px;
+}
+.camera-help {
+  font-size: 13px;
+  line-height: 1.6;
+  margin: 12px 0;
+}

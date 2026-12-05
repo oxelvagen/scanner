@@ -9,6 +9,7 @@ import { blankRecord, defaultSettings, fieldSchema } from './model'
 import type { MemoryRecord } from './model'
 import { decryptImage, encryptImage, fingerprint, newSalt, vaultKey } from './crypto'
 import { decodePixels } from './barcode'
+import './barcode-test-setup'
 import { exportCsv, exportZip, importZip } from './backup'
 
 const connections: MemoryDatabase[] = []

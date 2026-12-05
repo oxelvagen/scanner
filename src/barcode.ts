@@ -1,98 +1,91 @@
-import {
-  BarcodeFormat,
-  BinaryBitmap,
-  DecodeHintType,
-  HybridBinarizer,
-  RGBLuminanceSource,
-  NotFoundException,
-  ChecksumException,
-  FormatException,
-  QRCodeReader,
-  MultiFormatOneDReader,
-  DataMatrixReader,
-  AztecCodeReader,
-  PDF417Reader,
-} from '@zxing/library'
+import { prepareZXingModule, readBarcodes } from 'zxing-wasm/reader'
+import wasmUrl from 'zxing-wasm/reader/zxing_reader.wasm?url'
 
-const hints = new Map<DecodeHintType, unknown>([
-  [
-    DecodeHintType.POSSIBLE_FORMATS,
-    [
-      BarcodeFormat.QR_CODE,
-      BarcodeFormat.EAN_13,
-      BarcodeFormat.EAN_8,
-      BarcodeFormat.UPC_A,
-      BarcodeFormat.UPC_E,
-      BarcodeFormat.CODE_128,
-      BarcodeFormat.CODE_39,
-      BarcodeFormat.CODE_93,
-      BarcodeFormat.ITF,
-      BarcodeFormat.CODABAR,
-      BarcodeFormat.DATA_MATRIX,
-      BarcodeFormat.PDF_417,
-      BarcodeFormat.AZTEC,
-    ],
-  ],
-  [DecodeHintType.TRY_HARDER, true],
-])
-const readers = [
-  new QRCodeReader(),
-  new MultiFormatOneDReader(hints),
-  new DataMatrixReader(),
-  new AztecCodeReader(),
-  new PDF417Reader(),
-]
-function read(luminance: Uint8ClampedArray, width: number, height: number): string | null {
-  const bitmap = new BinaryBitmap(
-    new HybridBinarizer(new RGBLuminanceSource(luminance, width, height)),
-  )
-  for (const reader of readers) {
-    try {
-      const result = reader.decode(bitmap, hints)
-      const raw = result.getText()
-      return result.getBarcodeFormat() === BarcodeFormat.UPC_A && raw.length === 12
-        ? `0${raw}`
-        : raw
-    } catch (e) {
-      if (!(
-        e instanceof NotFoundException ||
-        e instanceof ChecksumException ||
-        e instanceof FormatException
-      ))
-        throw e
-    } finally {
-      reader.reset()
+// Ship and precache the reader with the app: no CDN or image uploads.
+prepareZXingModule({ overrides: { locateFile: () => wasmUrl } })
+
+// Linear readers scan horizontal/vertical lines. Extra angles also cover short,
+// tilted product labels, for which no single horizontal line crosses every bar.
+function rotateFrame(data: Uint8ClampedArray, width: number, height: number, angle: number) {
+  const radians = (angle * Math.PI) / 180
+  const cos = Math.cos(radians)
+  const sin = Math.sin(radians)
+  const outWidth = Math.ceil(Math.abs(width * cos) + Math.abs(height * sin))
+  const outHeight = Math.ceil(Math.abs(width * sin) + Math.abs(height * cos))
+  const output = new Uint8ClampedArray(outWidth * outHeight * 4).fill(255)
+  for (let y = 0; y < outHeight; y++) {
+    for (let x = 0; x < outWidth; x++) {
+      const dx = x - outWidth / 2
+      const dy = y - outHeight / 2
+      const sx = Math.round(dx * cos + dy * sin + width / 2)
+      const sy = Math.round(-dx * sin + dy * cos + height / 2)
+      if (sx < 0 || sx >= width || sy < 0 || sy >= height) continue
+      const from = (sy * width + sx) * 4
+      const to = (y * outWidth + x) * 4
+      output[to] = data[from]
+      output[to + 1] = data[from + 1]
+      output[to + 2] = data[from + 2]
     }
   }
-  return null
+  return { data: output, width: outWidth, height: outHeight, colorSpace: 'srgb' as const }
 }
-export function decodePixels(
+
+export async function decodePixels(
   rgba: Uint8ClampedArray,
   width: number,
   height: number,
-): string | null {
-  const luminance = new Uint8ClampedArray(width * height)
-  for (let i = 0; i < luminance.length; i++) {
-    const gray = (rgba[i * 4] + 2 * rgba[i * 4 + 1] + rgba[i * 4 + 2]) / 4
-    const alpha = rgba[i * 4 + 3] / 255
-    luminance[i] = gray * alpha + 255 * (1 - alpha)
+): Promise<string | null> {
+  // Composite transparent uploaded images onto white, just like paper labels.
+  const data = new Uint8ClampedArray(rgba.length)
+  for (let i = 0; i < rgba.length; i += 4) {
+    const alpha = rgba[i + 3] / 255
+    for (let c = 0; c < 3; c++) data[i + c] = rgba[i + c] * alpha + 255 * (1 - alpha)
+    data[i + 3] = 255
   }
-  const result = read(luminance, width, height)
-  if (result) return result
-  const rotated = new Uint8ClampedArray(width * height)
-  for (let y = 0; y < height; y++)
-    for (let x = 0; x < width; x++) rotated[x * height + height - y - 1] = luminance[y * width + x]
-  return read(rotated, height, width)
+  for (const angle of [0, -30, 30]) {
+    const frame =
+      angle === 0
+        ? { data, width, height, colorSpace: 'srgb' as const }
+        : rotateFrame(data, width, height, angle)
+    const results = await readBarcodes(frame, {
+      formats: [
+        'EAN13',
+        'EAN8',
+        'UPCA',
+        'UPCE',
+        'Code128',
+        'Code39',
+        'Code93',
+        'ITF',
+        'Codabar',
+        'QRCode',
+        'DataMatrix',
+        'PDF417',
+        'Aztec',
+        'DataBar',
+      ],
+      tryHarder: true,
+      tryRotate: true,
+      tryInvert: true,
+      maxNumberOfSymbols: 1,
+      textMode: 'Plain',
+    })
+    const result = results.find((item) => item.isValid && item.text.length > 0)
+    if (result)
+      return result.format === 'UPCA' && result.text.length === 12 ? `0${result.text}` : result.text
+  }
+  return null
 }
-export function decodeImage(
+
+export async function decodeImage(
   source: CanvasImageSource,
   width: number,
   height: number,
-): string | null {
+): Promise<string | null> {
   const canvas = document.createElement('canvas')
-  const scale = Math.min(1, 1400 / Math.max(width, height))
-  canvas.width = Math.round(width * scale)
-  canvas.height = Math.round(height * scale)
+  const scale = Math.min(1, 1920 / Math.max(width, height))
+  canvas.width = Math.max(1, Math.round(width * scale))
+  canvas.height = Math.max(1, Math.round(height * scale))
   const ctx = canvas.getContext('2d', { willReadFrequently: true })
   if (!ctx) throw new Error('Webbläsaren kan inte läsa kamerabilden.')
   ctx.drawImage(source, 0, 0, canvas.width, canvas.height)
@@ -102,13 +95,14 @@ export function decodeImage(
     canvas.height,
   )
 }
+
 export async function decodeFile(file: File): Promise<string> {
   const url = URL.createObjectURL(file)
   try {
     const image = new Image()
     image.src = url
     await image.decode()
-    const code = decodeImage(image, image.naturalWidth, image.naturalHeight)
+    const code = await decodeImage(image, image.naturalWidth, image.naturalHeight)
     if (!code)
       throw new Error('Ingen läsbar kod hittades. Prova en skarpare bild med hela koden synlig.')
     return code
