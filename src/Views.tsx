@@ -357,7 +357,7 @@ export function SettingsView({
           </p>
           <hr />
           <p className="quiet">
-            CodeMemory 1.0.2 · Bilder låses även vid appbyte och efter två minuters inaktivitet.
+            CodeMemory 1.1.0 · Bilder låses även vid appbyte och efter två minuters inaktivitet.
           </p>
         </aside>
       </div>

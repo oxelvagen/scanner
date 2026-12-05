@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Scanner as CameraScanner } from '@yudiel/react-qr-scanner'
+import type { IDetectedBarcode, IScannerError, IScannerHandle } from '@yudiel/react-qr-scanner'
 import {
   CameraIcon,
   FlashlightIcon,
@@ -11,7 +13,7 @@ import {
   CheckIcon,
 } from '@phosphor-icons/react'
 import { decodeFile } from './barcode'
-import { createCameraReader, withDeadline } from './camera-reader'
+import { prepareCameraEngine } from './scanner-engine'
 import { errorText } from './model'
 import type { HistoryEntry } from './model'
 
@@ -20,18 +22,51 @@ type Props = {
   busy: boolean
   notify: (message: string) => void
 }
+const formats = [
+  'qr_code',
+  'ean_13',
+  'ean_8',
+  'upc_a',
+  'upc_e',
+  'code_128',
+  'code_39',
+  'code_93',
+  'itf',
+  'codabar',
+  'data_matrix',
+  'pdf417',
+  'aztec',
+] as const
+const scannerComponents = { finder: false, torch: false, zoom: false, onOff: false }
+const scannerStyles = {
+  container: { width: '100%', height: '100%', aspectRatio: 'auto' },
+  video: { width: '100%', height: '100%', objectFit: 'cover' as const },
+}
 export default function Scanner({ onCode, busy, notify }: Props) {
-  const video = useRef<HTMLVideoElement>(null)
+  const scanner = useRef<IScannerHandle>(null)
   const currentCallback = useRef(onCode)
   const currentBusy = useRef(busy)
+  const deliveryGate = useRef(false)
+  const mounted = useRef(false)
+  const sessionGeneration = useRef(0)
+  const session = sessionGeneration.current
   useEffect(() => {
     currentCallback.current = onCode
     currentBusy.current = busy
   }, [onCode, busy])
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
   const [cameraState, setCameraState] = useState('start')
   const [cameraError, setCameraError] = useState('')
-  const [scanStatus, setScanStatus] = useState('Väntar på kameran…')
-  const [frames, setFrames] = useState(0)
+  const cameraFailed = cameraState === 'error'
+  const [scanStatus, setScanStatus] = useState('Laddar kodläsaren…')
+  const [engineReady, setEngineReady] = useState(false)
+  const [pageVisible, setPageVisible] = useState(!document.hidden)
+  const [delivered, setDelivered] = useState(false)
   const [retry, setRetry] = useState(0)
   const [cameraId, setCameraId] = useState('')
   const [cameras, setCameras] = useState<MediaDeviceInfo[]>([])
@@ -41,184 +76,135 @@ export default function Scanner({ onCode, busy, notify }: Props) {
   const [reading, setReading] = useState(false)
   const track = useRef<MediaStreamTrack | null>(null)
   const imageInput = useRef<HTMLInputElement>(null)
+  const handleError = useCallback(
+    (error: IScannerError) => {
+      if (!mounted.current || document.hidden || session !== sessionGeneration.current) return
+      setCameraState('error')
+      setScanStatus('Automatisk skanning är stoppad.')
+      setCameraError(
+        error.kind === 'permission-denied'
+          ? 'Tillåt kamera i webbläsaren för att skanna.'
+          : error.kind === 'no-camera'
+            ? 'Ingen kamera hittades. Anslut en kamera, välj en bild eller ange koden.'
+            : `Kameraskanningen kunde inte starta: ${error.message}`,
+      )
+    },
+    [session],
+  )
+  function restart() {
+    sessionGeneration.current++
+    deliveryGate.current = false
+    setDelivered(false)
+    setEngineReady(false)
+    setCameraState('start')
+    setCameraError('')
+    setScanStatus('Laddar kodläsaren…')
+    setRetry((value) => value + 1)
+  }
   useEffect(() => {
     let active = true
-    let stream: MediaStream | undefined
-    let timer: ReturnType<typeof setTimeout>
-    let delivered = false
-    let generation = 0
-    let scanning = false
-    let lastFrameAt = Date.now()
-    const watchdog = setInterval(() => {
-      if (
-        active &&
-        scanning &&
-        !delivered &&
-        !document.hidden &&
-        Date.now() - lastFrameAt > 10000
-      ) {
-        setScanStatus(
-          'Ingen bildruta har kunnat läsas. Starta om skanningen eller välj en annan kamera.',
-        )
-      }
-    }, 2000)
-    async function start() {
-      const run = ++generation
-      scanning = false
-      const readFrame = createCameraReader()
-      lastFrameAt = Date.now()
-      setFrames(0)
-      setScanStatus('Startar automatisk kodläsning…')
-      const isCurrent = () => active && run === generation
-      stream?.getTracks().forEach((t) => t.stop())
-      try {
-        if (!navigator.mediaDevices?.getUserMedia)
-          throw new Error('Kameran kräver HTTPS och en webbläsare med kamerastöd.')
-        const acquired = await navigator.mediaDevices.getUserMedia({
-          audio: false,
-          video: {
-            ...(cameraId
-              ? { deviceId: { exact: cameraId } }
-              : { facingMode: { ideal: 'environment' } }),
-            width: { ideal: 1920 },
-            height: { ideal: 1080 },
-          },
-        })
-        if (!isCurrent()) {
-          acquired.getTracks().forEach((t) => t.stop())
-          return
+    void prepareCameraEngine()
+      .then(() => {
+        if (active) {
+          setEngineReady(true)
+          setScanStatus('Startar kameran…')
         }
-        stream = acquired
-        track.current = acquired.getVideoTracks()[0]
-        setTorch(false)
-        // Autofocus is optional; unsupported focus constraints must not stop scanning.
-        const capabilities = track.current.getCapabilities?.() as
-          (MediaTrackCapabilities & { focusMode?: string[] }) | undefined
-        if (capabilities?.focusMode?.includes('continuous')) {
-          void track.current
-            .applyConstraints({
-              advanced: [{ focusMode: 'continuous' } as MediaTrackConstraintSet],
-            })
-            .catch(() => undefined)
+      })
+      .catch((error) => {
+        if (active) {
+          setCameraState('error')
+          setCameraError(errorText(error))
+          setScanStatus('Kodläsaren kunde inte laddas.')
         }
-        if (!isCurrent()) return
-        void navigator.mediaDevices
-          .enumerateDevices()
-          .then((devices) => {
-            if (isCurrent()) setCameras(devices.filter((device) => device.kind === 'videoinput'))
-          })
-          .catch(() => undefined)
-        if (!isCurrent()) return
-        setHasTorch(
-          Boolean(
-            (
-              (track.current.getCapabilities?.() ?? {}) as MediaTrackCapabilities & {
-                torch?: boolean
-              }
-            ).torch,
-          ),
-        )
-        if (video.current) {
-          video.current.srcObject = stream
-          await withDeadline(video.current.play(), 8000)
-        }
-        if (!isCurrent()) return
-        scanning = true
-        setCameraState('ready')
-        setScanStatus('Söker automatiskt efter streckkod eller QR-kod…')
-        setCameraError('')
-        async function tick() {
-          if (!isCurrent() || delivered) return
-          const v = video.current
-          if (!currentBusy.current && !document.hidden && v && v.readyState >= 2 && v.videoWidth) {
-            try {
-              lastFrameAt = Date.now()
-              const result = await readFrame(v)
-              if (isCurrent()) setFrames((count) => count + 1)
-              if (!isCurrent() || document.hidden || delivered) return
-              if (result) {
-                delivered = true
-                scanning = false
-                stream?.getTracks().forEach((t) => t.stop())
-                setScanStatus('Kod hittad – öppnar din information…')
-                try {
-                  const accepted = await currentCallback.current(result, 'Kamera')
-                  if (accepted === false && isCurrent()) {
-                    delivered = false
-                    setCameraState('error')
-                    scanning = false
-                    setScanStatus('Koden lästes, men informationen kunde inte öppnas.')
-                    setCameraError(
-                      'Försök igen. Ett meddelande med orsaken visas om datalagringen inte fungerar.',
-                    )
-                  }
-                } catch (error) {
-                  if (isCurrent()) {
-                    delivered = false
-                    setCameraState('error')
-                    scanning = false
-                    setScanStatus('Automatisk skanning är stoppad.')
-                    setCameraError(errorText(error))
-                  }
-                }
-                return
-              }
-            } catch (error) {
-              if (!isCurrent() || document.hidden) return
-              stream?.getTracks().forEach((t) => t.stop())
-              setCameraState('error')
-              scanning = false
-              setScanStatus('Automatisk skanning är stoppad.')
-              setCameraError(
-                'Kodläsaren kunde inte starta. ' +
-                  errorText(error) +
-                  ' Starta om skanningen eller ange koden manuellt.',
-              )
-              return
-            }
-          }
-          if (isCurrent() && !delivered && !document.hidden)
-            timer = setTimeout(() => void tick(), 200)
-        }
-        void tick()
-      } catch (e) {
-        if (!isCurrent()) return
-        stream?.getTracks().forEach((t) => t.stop())
-        setCameraState('error')
-        scanning = false
-        setScanStatus('Automatisk skanning är stoppad.')
-        setCameraError(
-          e instanceof DOMException && e.name === 'NotAllowedError'
-            ? 'Tillåt kamera i webbläsarens adressfält. Du kan också ange koden eller läsa en bild.'
-            : e instanceof DOMException && e.name === 'NotFoundError'
-              ? 'Ingen kamera hittades. Anslut en kamera, välj en bild eller ange koden.'
-              : 'Kameran kunde inte startas. Kontrollera kamerabehörigheten eller använd en bild.',
-        )
-      }
+      })
+    return () => {
+      active = false
     }
-    void start()
+  }, [retry])
+  useEffect(() => {
     const visibility = () => {
-      clearTimeout(timer)
-      if (document.hidden) {
-        scanning = false
-        generation++
-        stream?.getTracks().forEach((t) => t.stop())
-      } else if (active && !delivered) {
+      sessionGeneration.current++
+      setPageVisible(!document.hidden)
+      if (!document.hidden && !deliveryGate.current) {
         setCameraState('start')
-        void start()
+        setScanStatus('Startar kameran…')
       }
     }
     document.addEventListener('visibilitychange', visibility)
+    return () => document.removeEventListener('visibilitychange', visibility)
+  }, [])
+  useEffect(() => {
+    if (!engineReady || !pageVisible || delivered || cameraFailed) return
+    let initialized = false
+    let active = true
+    const timer = setInterval(() => {
+      const video = scanner.current?.getVideoElement()
+      const cameraTrack = scanner.current?.getStream()?.getVideoTracks()[0]
+      if (initialized || !video || video.readyState < 2 || !video.videoWidth || !cameraTrack) return
+      initialized = true
+      track.current = cameraTrack
+      setTorch(false)
+      const capabilities = cameraTrack.getCapabilities?.() as
+        (MediaTrackCapabilities & { torch?: boolean; focusMode?: string[] }) | undefined
+      setHasTorch(Boolean(capabilities?.torch))
+      if (capabilities?.focusMode?.includes('continuous'))
+        void cameraTrack
+          .applyConstraints({ advanced: [{ focusMode: 'continuous' } as MediaTrackConstraintSet] })
+          .catch(() => undefined)
+      setCameraState('ready')
+      setScanStatus('Söker automatiskt efter streckkod eller QR-kod…')
+      void navigator.mediaDevices
+        .enumerateDevices()
+        .then((devices) => {
+          if (active) setCameras(devices.filter((device) => device.kind === 'videoinput'))
+        })
+        .catch(() => undefined)
+    }, 200)
     return () => {
       active = false
-      generation++
-      clearInterval(watchdog)
-      clearTimeout(timer)
-      stream?.getTracks().forEach((t) => t.stop())
+      clearInterval(timer)
       track.current = null
-      document.removeEventListener('visibilitychange', visibility)
     }
-  }, [retry, cameraId])
+  }, [engineReady, pageVisible, delivered, retry, cameraId, cameraFailed])
+  const handleScan = useCallback(
+    (results: IDetectedBarcode[]) => {
+      const result = results.find((item) => item.rawValue.length > 0)
+      if (
+        !result ||
+        deliveryGate.current ||
+        currentBusy.current ||
+        document.hidden ||
+        !mounted.current ||
+        session !== sessionGeneration.current
+      )
+        return
+      deliveryGate.current = true
+      setDelivered(true)
+      setScanStatus('Kod hittad – öppnar din information…')
+      const raw =
+        result.format === 'upc_a' && result.rawValue.length === 12
+          ? `0${result.rawValue}`
+          : result.rawValue
+      void Promise.resolve()
+        .then(() =>
+          session === sessionGeneration.current && mounted.current && !document.hidden
+            ? currentCallback.current(raw, 'Kamera')
+            : undefined,
+        )
+        .then((accepted) => {
+          if (accepted === false && mounted.current && session === sessionGeneration.current)
+            throw new Error('Koden lästes, men informationen kunde inte öppnas. Försök igen.')
+        })
+        .catch((error) => {
+          if (mounted.current && session === sessionGeneration.current) {
+            setCameraState('error')
+            setCameraError(errorText(error))
+            setScanStatus('Koden lästes, men posten kunde inte öppnas.')
+          }
+        })
+    },
+    [session],
+  )
   async function toggleTorch() {
     try {
       await track.current?.applyConstraints({
@@ -238,7 +224,33 @@ export default function Scanner({ onCode, busy, notify }: Props) {
       <div className="scan-grid">
         <section className="scan-workspace" aria-label="Skanna en kod">
           <div className={`camera ${cameraState}`}>
-            <video ref={video} muted autoPlay playsInline aria-label="Kameraförhandsvisning" />
+            {engineReady && pageVisible && !delivered && cameraState !== 'error' && (
+              <CameraScanner
+                key={`${retry}-${cameraId}`}
+                ref={scanner}
+                formats={[...formats]}
+                constraints={
+                  cameraId
+                    ? {
+                        deviceId: { exact: cameraId },
+                        width: { ideal: 1920 },
+                        height: { ideal: 1080 },
+                      }
+                    : { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } }
+                }
+                onScan={handleScan}
+                onError={handleError}
+                paused={busy}
+                allowMultiple={true}
+                retryDelay={100}
+                scanDelay={250}
+                sound={false}
+                startTimeoutMs={10000}
+                settleDelayMs={500}
+                components={scannerComponents}
+                styles={scannerStyles}
+              />
+            )}
             {cameraState === 'ready' ? (
               <div className="camera-caption">
                 <ScanIcon size={18} />
@@ -250,13 +262,7 @@ export default function Scanner({ onCode, busy, notify }: Props) {
                 <h2>{cameraState === 'start' ? 'Startar kameran…' : 'Ditt kodminne är redo'}</h2>
                 <p>{cameraError || 'Tillåt kamera för att börja skanna.'}</p>
                 {cameraState === 'error' && (
-                  <button
-                    className="on-dark"
-                    onClick={() => {
-                      setCameraState('start')
-                      setRetry((n) => n + 1)
-                    }}
-                  >
+                  <button className="on-dark" onClick={restart}>
                     Försök med kameran igen
                   </button>
                 )}
@@ -288,6 +294,7 @@ export default function Scanner({ onCode, busy, notify }: Props) {
                 aria-label="Välj kamera"
                 value={cameraId}
                 onChange={(e) => {
+                  sessionGeneration.current++
                   setCameraState('start')
                   setCameraId(e.target.value)
                 }}
@@ -307,14 +314,8 @@ export default function Scanner({ onCode, busy, notify }: Props) {
           </div>
           {cameraState === 'ready' && (
             <div className="scan-health">
-              <span>{frames > 0 ? 'Kamerabilder läses' : 'Väntar på första kamerabilden'}</span>
-              <button
-                className="text-button"
-                onClick={() => {
-                  setCameraState('start')
-                  setRetry((value) => value + 1)
-                }}
-              >
+              <span>Kamera aktiv · automatisk skanning</span>
+              <button className="text-button" onClick={restart}>
                 Starta om skanning
               </button>
             </div>

@@ -119,3 +119,13 @@ Automatisk detektering använder även webbläsarens inbyggda BarcodeDetector d�
 Skanningssidan visar om den söker, får läsbara bildrutor eller har hittat en kod och öppnar informationen. En avläst kod går automatiskt till känd post eller vyn för en ny post; resultatövergångarna testas genom App, kamerakomponenten och IndexedDB. Om öppnandet misslyckas visas ett fel och återförsök är möjligt. Inga kamerabilder, koder eller diagnostik skickas till någon server.
 
 40 automatiska tester täcker det utökade flödet. Den här uppdateringen innebär ingen bekräftelse på att felet på användarens fysiska enhet är återskapat eller löst; mobilmodell och webbläsare är fortfarande okända.
+
+### Ny skannerkomponent 1.1.0
+
+Kameraskanningen använder nu `@yudiel/react-qr-scanner` 2.6.0 i stället för appens egna kameraloop. Komponenten hanterar videostart, skanning och stängning av strömmen. Dess separata, inbyggda ZXing-instans konfigureras med appens lokala WASM-fil och värms upp före kamerastart. Därmed behövs ingen extern CDN-anslutning och avkodaren är färdig när kameran börjar skanna. Den tidigare egna `camera-reader.ts` är borttagen.
+
+En träff öppnar automatiskt känd post eller vyn för ny post. Skannern monteras ned efter första träffen, vid appbyte och vid fel. Kameraval, ficklampa, svenska fel, manuell kod och bildavläsning finns kvar. Databasschema och krypteringsformat ändras inte.
+
+Verifiering: 32 automatiska tester. Kameratesterna använder den riktiga skannerkomponenten och dess riktiga avkodare med simulerad kamerahårdvara. I webbläsaren har en levande `canvas.captureStream()` med kod som visas efter kamerastart gått igenom EAN → ny post → spara → skanna igen → befintlig post, samt QR efter återstart. Fysisk avläsning på användarens mobil återstår att bekräfta.
+
+Utvecklingstest: kör `npm run dev -- --port 4181` och öppna `http://127.0.0.1:4181/dev/camera-harness.html`. Testkameran ersätter enbart kamerakällan och kör samma App, skanner, avkodare och IndexedDB som appen. Porten separerar testdata från produktionsdata. `dev/` är ingen produktionsingång och ingår inte i Vites vanliga produktionsbygge.
