@@ -1,0 +1,105 @@
+# CodeMemory
+
+En komplett, svensk webbapp och installationsbar PWA för ett personligt kodminne. Skanna streckkoder och QR-koder, spara egen information och öppna krypterade bilder med rätt kod. Appen fungerar offline efter första onlinebesöket.
+
+- **Repository:** https://github.com/oxelvagen/scanner
+- **Produktionsadress:** https://scanner.ecoform.se
+- **Huvudbranch:** main
+- **Appnamn:** CodeMemory
+
+Webbversionen är ett separat Git-projekt. Det befintliga Android-projektet ingår inte och ändras inte.
+
+## Installation och utveckling
+
+Node.js 24 LTS och npm krävs. Projektet använder React, TypeScript och Vite. Inga API-nycklar, konton eller backendtjänster behövs för appen.
+
+```sh
+npm ci
+npm run dev
+```
+
+Öppna http://127.0.0.1:4173. Kamera, kryptering och PWA kräver HTTPS i produktion; localhost är ett säkert utvecklingsundantag. Ladda inte ned eller kopiera personliga säkerhetskopior till repositoryt.
+
+```sh
+npm run lint
+npm run check:types
+npm test
+npm run build
+npm run preview -- --host 127.0.0.1 --port 4173 --strictPort
+```
+
+Produktionsfiler skapas i `dist/`. Ikonerna är versionshanterade och kan återskapas med `npm run icons`. `node scripts/fixtures.mjs` skapar testbilder med en verklig QR-kod respektive EAN-13. `npm run format` formaterar källkoden.
+
+## Funktioner
+
+- Kamera öppnas automatiskt i fliken Skanna efter tillåtelse. Bakre kamera föredras; ficklampa erbjuds när enheten stöder det. Utan kamera kan man läsa en kod från en bild eller ange den manuellt.
+- QR, EAN-13/8, UPC-A/E, Code 128/39/93, ITF, Codabar, Data Matrix, PDF417 och Aztec avkodas lokalt. Ingen avkodning skickas till en server. 1D-koder kan också läsas när de är vridna 90 grader. Inledande nollor bevaras; UPC-A normaliseras till motsvarande EAN-13 med inledande nolla, och manuellt sparad UPC-A kan hittas via motsvarande EAN-13.
+- Namn, beskrivning, kategori, bilder och anteckningar. Valfritt antal egna fält: text, nummer, datum, webblänk och kryssruta. Datum och länkar valideras.
+- Kända koder öppnar posten direkt. Redigera, radera med bekräftelse, kopiera och dela. Web Share med bildfiler används där webbläsaren stöder det; annars kopieras informationen som text. Upplåsta bilder kan visas större och hämtas.
+- Databas med fritextsökning över standardfält och egna fält, kategorifilter och sortering. Historiken sparar tid och inmatningssätt, utan koden i klartext. Listorna visar aldrig bildförhandsvisningar.
+- Systemtema, ljust eller mörkt. Ljud och vibration där plattformen tillåter det.
+- ZIP-export/import med hela databasen, krypterade bilder, egna fält, historik och inställningar. CSV-export med metadata och kodfingeravtryck.
+
+## Kodlåsta bilder och lokal lagring
+
+Bilder krypteras med AES-GCM-256 och en nyckel som härleds från koden med PBKDF2, 310 000 iterationer och slumpmässig salt. Bara rätt kod öppnar bilderna. Databasen sparar ett SHA-256-fingeravtryck för uppslag, aldrig koden eller nyckeln i klartext. Upplåsta bilder stängs när posten lämnas, appen går till bakgrunden eller efter två minuters inaktivitet. Ej sparade ändringar kastas vid säkerhetslåsning.
+
+**Produktstreckkoder är inte hemliga lösenord.** Den som känner till eller kan gissa koden och har tillgång till enheten eller säkerhetskopian kan öppna bilderna. Detta är inte serverbaserad användarbehörighet. Använd en egen QR-kod med långt, slumpmässigt innehåll för privata minnen. Namn, anteckningar och andra sökbara fält är okrypterade. Läs [SECURITY.md](SECURITY.md) för den fullständiga säkerhetsmodellen.
+
+All användardata finns i IndexedDB i den aktuella webbläsaren och på den aktuella webbplatsadressen. Ingen synkronisering sker mellan enheter. Privat surfning, rensad webbplatsdata eller webbläsarens lagringsrensning kan radera data. Appen begär beständig lagring när en post sparas, men webbläsaren bestämmer om den beviljas. Ta regelbundna ZIP-säkerhetskopior.
+
+Byte från en tillfällig GitHub-adress till den egna domänen är ett originbyte: flytta då data med ZIP-export/import. Detta skiljer sig från vanliga appuppdateringar på samma adress, som bevarar databasen.
+
+## Säkerhetskopiering
+
+ZIP version 1 innehåller `database.json` och `images/<post-id>/<bild-id>.bin`. Bilder förblir krypterade även i säkerhetskopian. Importen validerar version, fälttyper, sökvägar, dubbletter och bildreferenser innan en atomisk IndexedDB-transaktion genomförs. Fel rullar tillbaka importen. Samma kod ersätter posten; övriga poster bevaras. Historiken dedupliceras med sitt ID.
+
+Gränser: bilder högst 20 MB styck; ZIP-import högst 250 MB okomprimerat totalt, 16 MB JSON och 20 000 filer. Export av större databaser kan kräva mer minne än webbläsaren tillåter och ZIP över importgränsen kan inte återställas i appen. ZIP-filen skyddar bildinnehåll, men okrypterad metadata kan fortfarande vara personlig information.
+
+CSV är UTF-8 med BOM, semikolon och korrekt citering. Innehåll som kan tolkas som kalkylbladsformler neutraliseras. CSV innehåller kodfingeravtryck, inte originalkoden eller bilddata. CSV-import stöds inte. Använd ZIP för återställning.
+
+## PWA, offline och uppdateringar
+
+Manifestet har svenska metadata, standalone-läge, egna 192×192- och 512×512-ikoner, en separat maskbar 512×512-ikon och en 180×180 Apple-ikon.
+
+- **Android/dator:** välj Installera app i webbläsarens meny eller adressfält, om webbläsaren erbjuder installation.
+- **iPhone:** öppna i Safari, välj Dela och Lägg till på hemskärmen.
+
+Appfiler, avkodare, ikoner och teckensnitt cachas lokalt av service workern. Första onlinebesöket måste slutföras och appen visa att den är redo offline. Nya versioner upptäcks vid besök och genom en kontroll varje timme när appen är öppen. Knappen Uppdatera aktiverar versionen; osparade ändringar kräver bekräftelse innan omladdning. Bara appcache ersätts. Databasnamnet är stabilt och IndexedDB rensas inte. Framtida schemaändringar kräver explicita migrationer.
+
+Ljud, vibration, ficklampa, bakgrundskörning och installationsgränssnitt beror på plattformen. iOS saknar normalt vibrationsstöd för webbappar. Kameratest på en fysisk iPhone/Android behövs för att bedöma fokus och ljus i verkliga miljöer.
+
+## GitHub Actions och GitHub Pages
+
+`.github/workflows/pages.yml` kör vid pull request, push till main och manuell start:
+
+1. `npm ci` med Node 24.
+2. Lint, TypeScript-kontroll och tester.
+3. Produktionsbygge.
+4. Publicering med GitHubs Pages-artifact och OIDC vid push till main.
+
+Inga personliga tokens eller privata nycklar behövs i workflowt. Vite använder `base: '/'`, vilket är korrekt för en egen domän. `public/CNAME` innehåller `scanner.ecoform.se`. Vid publicering genom Actions ställs den egna domänen även in i repositoryts Pages-inställningar; CNAME-filen ensam ersätter inte den inställningen.
+
+## Exakt DNS-inställning
+
+Lägg till följande hos domänleverantören för ecoform.se:
+
+| Typ   | Namn/host | Värde/mål            | TTL                               |
+| ----- | --------- | -------------------- | --------------------------------- |
+| CNAME | scanner   | oxelvagen.github.io. | 3600 eller leverantörens standard |
+
+Ange ingen sökväg, inget repositorynamn och inget `https://` i värdet. Om leverantören kräver hela namnet: använd `scanner.ecoform.se` som host. Eventuella A/AAAA-poster med exakt samma host behöver ersättas av CNAME-posten. Ändra inte ecoform.se:s övriga poster. Om DNS-proxy erbjuds, använd DNS-only vid GitHubs domän- och certifikatverifiering.
+
+GitHub Pages ska vara inställt på GitHub Actions och den egna domänen `scanner.ecoform.se`. HTTPS-tvång kan aktiveras när DNS pekar rätt och GitHub har utfärdat certifikatet. Kontrollera och aktivera med GitHub CLI inloggad som repositoryadministratör:
+
+```sh
+npm run check:domain
+```
+
+Skriptet verifierar rätt CNAME och rätt repository innan det försöker aktivera HTTPS. Om certifikatet inte är klart, kör det igen senare. Alternativt: Settings → Pages → Enforce HTTPS. Normal DNS-propagering och certifikatutfärdande kan ta upp till ett dygn. Se [GitHubs dokumentation](https://docs.github.com/en/pages/configuring-a-custom-domain-for-your-github-pages-site/managing-a-custom-domain-for-your-github-pages-site).
+
+## Verifiering
+
+Automatiska tester i `src/core.test.ts` använder verkliga QR-/streckkodsbilder, Web Crypto och IndexedDB med fake-indexeddb. De täcker avkodning, nollprefix, rotation, bildkryptering, fel kod, manipulerad bilddata, postbindning, unika koder, redigering, historik, databasbevarande, ZIP-rundresa, felaktig import, transaktionsrollback, egna fält och CSV-formelinjektion.
+
+Webbläsarverifiering: 1440×1024 och 390×844, skapa post med bild och eget fält, lås/lås upp, fel kod, QR/EAN-bildavläsning, sökning, kategorier, sortering, historik, teman och ZIP-export/import. En PWA-uppdatering installerades med bevarad post och bild. Appen laddades därefter om och bilden öppnades med previewservern avstängd. Se `design-qa.md` och `docs/` för visuella bevis och testgränser.
